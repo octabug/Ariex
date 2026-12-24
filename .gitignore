@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+.pytest_cache/
+
+# Virtual environment
+venv/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+
+# Generated outputs
+outputs/*.png
+outputs/*.jpg
+outputs/*.jpeg
+outputs/*.csv
+!outputs/accuracy_evaluation.csv
+
+# Temporary files
+*.log
+.DS_Store
+Thumbs.db
