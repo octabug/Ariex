@@ -164,120 +164,44 @@ The heatmap represents estimated gaze distribution. It does not independently de
 
 Building Ariex involved several implementation challenges and experimentation with different approaches.
 
-### 1. Choosing a Face Landmark Detection Approach
+### 1. Finding the eyes
 
-**Challenge:** Establishing a reliable way to identify eye regions from webcam frames.
+I used MediaPipe Face Landmarker for this. I picked the landmark indices around each eye, drew a bounding box with some padding, and resized each crop to 60×60 for the gaze model.
 
-**Approach:** MediaPipe Face Landmarker was integrated to obtain facial landmarks.
+Getting the gaze model to run
 
-**Solution:** Specific landmark indices were selected for both eyes. Bounding rectangles were calculated from these points, with padding added before resizing eye crops to 60 × 60 pixels.
+First I had to work out what the OpenVINO model (gaze-estimation-adas-0002) expected, so I inspected its input and output shapes. The eye crops need to be float32, channels-first, with a batch dimension. After that it returned a 3D gaze vector.
 
-### 2. Integrating the Gaze Estimation Model
+### 2. Head pose
 
-**Challenge:** Understanding the model's expected input tensors and preparing webcam images for inference.
+I started with OpenCV's solvePnP and a few facial landmarks matched to a 3D face model. It was only approximate and depended on assumptions about the geometry, so I switched to OpenVINO's head-pose model, which gives yaw, pitch and roll straight from the face crop.
 
-**Approach:** The OpenVINO Gaze Estimation ADAS 0002 model was inspected to identify its input and output shapes.
+Which device to run on
 
-**Solution:** Eye crops were converted from HWC to CHW format, converted to `float32`, and expanded with a batch dimension. The model successfully produced a 3D gaze vector.
+OpenVINO showed a CPU, an Intel GPU and an NVIDIA GPU. I stuck with the CPU to keep the setup simple.
 
-### 3. Head Pose Estimation
+### 3. Calibration
 
-**Challenge:** Obtaining head orientation information for gaze estimation.
+My first version used four points, which didn't cover enough of the screen. I moved to a 3×3 grid and trained a Ridge regression to map gaze direction to screen coordinates.
 
-**Initial approach:** OpenCV's `solvePnP` method was explored using selected facial landmarks and a 3D face reference model.
+I also tried adding head pose and gaze Z as features. In leave-one-point-out testing, plain gaze X and Y did better, so I kept just those two.
 
-**Limitation:** The resulting head-pose estimates were approximate and required additional geometric assumptions.
+### 4. Mirroring
 
-**Improved approach:** A dedicated OpenVINO Head Pose Estimation ADAS 0001 model was integrated.
+Calibration and live tracking have to treat the camera the same way. The final pipeline leaves the feed unmirrored in both.
 
-**Solution:** The model provided yaw, pitch, and roll predictions directly from the face image, replacing the earlier approximate geometric approach.
+### 5. Jitter
 
-### 4. OpenVINO Device Selection
+The gaze dot shook from frame to frame. An exponential moving average (factor 0.25) calmed it down without making it feel too slow.
 
-**Challenge:** Identifying the available inference devices and choosing an appropriate execution target.
+### 6. Checking accuracy
 
-**Approach:** OpenVINO device discovery was used to inspect the CPU, Intel integrated GPU, and NVIDIA GPU.
+I wrote a separate script that shows nine targets, collects new samples and measures how far off the predictions are. Accuracy is uneven, with top-left and centre being weak spots, so calibration still needs work.
 
-**Decision:** Inference was configured to run on the CPU for the working implementation, avoiding unnecessary device configuration complexity.
+### 7. Heatmap
 
-### 5. Screen Coordinate Calibration
+At first I counted samples, but that makes the result depend on frame rate. Now it adds up the time spent at each position, then applies a Gaussian blur and a colour map.
 
-**Challenge:** Converting a 3D gaze direction into meaningful two-dimensional screen coordinates.
-
-**Initial approach:** A four-point calibration procedure was implemented.
-
-**Limitation:** Four targets provided limited spatial coverage of the screen.
-
-**Improved approach:** The calibration procedure was expanded to nine targets arranged in a 3 × 3 grid.
-
-**Solution:** A calibration dataset was collected and a Scikit-learn regression pipeline was trained to predict screen coordinates from gaze X and Y.
-
-### 6. Calibration Model Selection
-
-**Challenge:** Determining which features produced the most useful screen-coordinate predictions.
-
-**Approaches tested:**
-- Gaze X and Y.
-- Gaze X and Y with head-pose features.
-- Gaze X, Y, and Z with head-pose information.
-
-**Evaluation:** Leave-one-calibration-point-out validation was used to compare feature combinations.
-
-**Decision:** The gaze X and Y feature combination performed better than the tested alternatives, so it was selected for the final calibration model.
-
-### 7. Webcam Mirroring and Coordinate Consistency
-
-**Challenge:** Maintaining consistency between webcam input, calibration observations, and predicted screen coordinates.
-
-**Approach:** Mirrored and unmirrored camera handling was considered during development.
-
-**Solution:** The webcam feed was kept unmirrored in the final pipeline to match the calibration data.
-
-### 8. Gaze Jitter
-
-**Challenge:** The predicted screen position fluctuated slightly between consecutive frames.
-
-**Approach:** Exponential Moving Average (EMA) smoothing was introduced.
-
-**Solution:** A smoothing coefficient of 0.25 was used to reduce visible jitter while retaining responsive movement.
-
-### 9. Accuracy Evaluation
-
-**Challenge:** Verifying whether the live gaze estimates corresponded reasonably to known screen locations.
-
-**Approach:** A separate nine-target evaluation script was implemented.
-
-**Solution:** Fresh gaze samples were collected at each target, and X error, Y error, and Euclidean positional error were calculated.
-
-**Finding:** Accuracy was uneven across screen locations, revealing that the calibration model still needs improvement, particularly around the top-left and centre regions.
-
-### 10. Heatmap Generation
-
-**Challenge:** Turning a stream of predicted screen coordinates into a meaningful spatial visualization.
-
-**Initial approach:** Heatmap intensity was accumulated using gaze sample counts.
-
-**Improved approach:** Accumulation was changed to use elapsed time between valid gaze predictions.
-
-**Solution:** A two-dimensional density accumulator, Gaussian blur, and OpenCV color mapping were used to generate a live heatmap.
-
-### 11. Python Environment and Dependency Conflicts
-
-**Challenge:** VS Code reported unresolved `cv2` imports even though pip reported OpenCV as installed.
-
-**Investigation:** The virtual environment contained both `opencv-python` and `opencv-contrib-python`, which provide overlapping OpenCV files.
-
-**Solution:** Both packages were uninstalled, and the appropriate OpenCV package was installed again. The MediaPipe dependency requirement was checked, and `opencv-contrib-python` was retained.
-
-**Verification:** Both OpenCV and MediaPipe imports succeeded, and `pip check` reported no broken requirements.
-
-### 12. Resource Cleanup and Runtime Messages
-
-**Challenge:** OpenVINO printed accelerator destruction messages when the program exited.
-
-**Finding:** These were cleanup/status messages rather than inference errors.
-
-**Decision:** They were treated as normal resource cleanup output rather than application failures.
 
 ## Limitations
 
@@ -386,4 +310,5 @@ python src/evaluate_accuracy.py
 
 ## Author
 
+Nimisha
 GitHub: [@octabug](https://github.com/octabug)
